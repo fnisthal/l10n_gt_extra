@@ -58,20 +58,25 @@ class ReporteCompras(models.AbstractModel):
             if f.company_id != self.env.company:
                 tipo_cambio = self.env['res.currency']._get_conversion_rate(f.company_id.currency_id, self.env.company.currency_id)
 
+            # Tipo de documento: el del diario (FEL) si lo tiene, como en el libro de ventas.
             tipo = 'FACT'
-            tipo_interno_factura = f.move_type
-            if tipo_interno_factura != 'in_invoice':
-                tipo = 'NC'
-            if f.nota_debito:
-                tipo = 'ND'
+            if 'tipo_documento_fel' in f.journal_id.fields_get() and f.journal_id.tipo_documento_fel:
+                tipo = f.journal_id.tipo_documento_fel
+            else:
+                if f.move_type != 'in_invoice':
+                    tipo = 'NC'
+                if f.nota_debito:
+                    tipo = 'ND'
             if f.partner_id.pequenio_contribuyente:
                 tipo += ' PEQ'
+            # Las notas de crédito restan, también las de pequeño contribuyente ("NC PEQ").
+            es_nota_credito = f.move_type != 'in_invoice'
            
             numero = f.ref or ''
             
             # Por si usa factura electrónica
-            if 'firma_fel' in f.fields_get() and f.firma_fel:
-                numero = str(f.serie_fel) + '-' + str(f.numero_fel)
+            if ('serie_fel' in f.fields_get() and f.serie_fel) or ('numero_fel' in f.fields_get() and f.numero_fel):
+                numero = '-'.join(str(parte) for parte in (f.serie_fel, f.numero_fel) if parte)
 
             linea = {
                 'estado': f.state,
@@ -96,7 +101,7 @@ class ReporteCompras(models.AbstractModel):
 
             for l in f.invoice_line_ids:
                 precio = ( l.price_unit * (1-(l.discount or 0.0)/100.0) ) * tipo_cambio
-                if tipo == 'NC':
+                if es_nota_credito:
                     precio = precio * -1
 
                 tipo_linea = f.tipo_gasto or 'mixto'
@@ -124,7 +129,7 @@ class ReporteCompras(models.AbstractModel):
                             linea['iva'] += i['amount']
                             totales[tipo_linea]['iva'] += i['amount']
                             totales[tipo_linea]['total'] += i['amount']
-                        elif (i['amount'] > 0 and tipo != 'NC') or (i['amount'] < 0 and tipo == 'NC'):
+                        elif (i['amount'] > 0 and not es_nota_credito) or (i['amount'] < 0 and es_nota_credito):
                             linea[tipo_linea+'_exento'] += i['amount']
                             totales[tipo_linea]['exento'] += i['amount']
                             totales[tipo_linea]['total'] += i['amount']
